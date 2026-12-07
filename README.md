@@ -1,6 +1,11 @@
 ## Note
 This tool is currently under development. 
 
+
+12/6/2026
+
+GRM has been fixed in version 0.2.5.9.
+
 10/15/2026
 
 The inflation bias has been fixed in version 0.2.5.9, under the exact same docker with tag Latest.
