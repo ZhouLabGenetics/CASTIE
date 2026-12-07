@@ -48,6 +48,7 @@ jobs:
           export CFLAGS="-fPIC"
           export CXXFLAGS="-fPIC"
           cd thirdParty
+          export CMAKE_POLICY_VERSION_MINIMUM=3.5
           cget install -f requirements.txt
 
       - name: Install CASTIE from the checkout
