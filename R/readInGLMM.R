@@ -109,8 +109,9 @@ ReadModel <- function(GMMATmodelFile = "", chrom = "", LOCO = TRUE, is_Firth_bet
     gc()
   }
 
-  if (is.null(modglmm$fitted.values))
+  if (is.null(modglmm$fitted.values)) {
     stop("No fitted values for this chromosome/LOCO setting. For low-memory LOCO use the matching _chrN.rda, or _noLOCO.rda with LOCO=FALSE.")
+  }
   modglmm$mu <- as.vector(modglmm$fitted.values)
   ## clean
   modglmm$fitted.values <- NULL

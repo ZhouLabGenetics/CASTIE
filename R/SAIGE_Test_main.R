@@ -416,8 +416,9 @@ SPAGMMATtest <- function(bgenFile = "",
     if (!is.null(obj.model.List[[oml]]$use_sandwich)) {
       sw <- as.integer(obj.model.List[[oml]]$use_sandwich)
       if (isTRUE(obj.model.List[[oml]]$isgxe) &&
-          (length(sw) != ncol(obj.model.List[[oml]]$eMat) || any(!sw %in% 0:1)))
+        (length(sw) != ncol(obj.model.List[[oml]]$eMat) || any(!sw %in% 0:1))) {
         stop("Invalid Step 1 sandwich flags for the fitted GxC contexts.")
+      }
       isUseSandwichVarianceMat_gxe <- rbind(isUseSandwichVarianceMat_gxe, sw)
     } else {
       use_sandwichvec <- rep(0, ncol(obj.model.List[[1]]$eMat))
@@ -950,18 +951,22 @@ SPAGMMATtest <- function(bgenFile = "",
     }
     solvers <- vector("list", length(obj.model.List))
     if (is.null(X_cell_gxe) || is.null(W_gxe) || any(!is.finite(X_cell_gxe)) ||
-        any(!is.finite(W_gxe) | W_gxe <= 0) || nrow(X_cell_gxe) != nrow(XXVX_inv_gxe))
+      any(!is.finite(W_gxe) | W_gxe <= 0) || nrow(X_cell_gxe) != nrow(XXVX_inv_gxe)) {
       stop("Invalid cell-level design or working weights for exact GxC.")
+    }
     for (oml in seq_along(obj.model.List)) {
       om <- obj.model.List[[oml]]
-      if (is.null(om$useGRMtoFitNULL))
+      if (is.null(om$useGRMtoFitNULL)) {
         stop("Cannot determine whether this older Step 1 model used a GRM; exact GxC requires recorded fit provenance.")
-      if (!anyDuplicated(om$sampleID) || !identical(om$sampleID, obj.model.List[[1]]$sampleID))
+      }
+      if (!anyDuplicated(om$sampleID) || !identical(om$sampleID, obj.model.List[[1]]$sampleID)) {
         stop("Exact GxC requires repeated measurements and the same cell/donor order for all traits.")
+      }
       if (!(om$traitType %in% c("count", "binary", "quantitative")) ||
-          !length(om$theta) %in% 2:3 || any(!is.finite(om$theta)) ||
-          om$theta[1L] <= 0 || any(om$theta[-1L] < 0))
+        !length(om$theta) %in% 2:3 || any(!is.finite(om$theta)) ||
+        om$theta[1L] <= 0 || any(om$theta[-1L] < 0)) {
         stop("Unsupported fitted covariance for exact GxC; no variance-ratio fallback.")
+      }
       if (isTRUE(om$useGRMtoFitNULL)) {
         if (LOCO) stop("Exact GRM GxC needs the chromosome-specific fitted kernel for LOCO; only non-LOCO fits are supported.")
         K <- .gxe_kernel_for_model(om, sparseGRMFile, sparseGRMSampleIDFile, relatednessCutoff)
@@ -970,10 +975,14 @@ SPAGMMATtest <- function(bgenFile = "",
         gxe_modelcond_engine <- "cell"
       }
     }
-    cat("GxE conditioning on G: exact fitted-model covariance; engine:", gxe_modelcond_engine,
-        if (any(!vapply(solvers, is.null, logical(1)))) "(coupled donor GRM)" else "(independent donors)", "\n")
-    setGxEModelCondInCPP(as.matrix(X_cell_gxe), as.matrix(W_gxe), TRUE,
-                        gxe_modelcond_engine == "donor", solvers)
+    cat(
+      "GxE conditioning on G: exact fitted-model covariance; engine:", gxe_modelcond_engine,
+      if (any(!vapply(solvers, is.null, logical(1)))) "(coupled donor GRM)" else "(independent donors)", "\n"
+    )
+    setGxEModelCondInCPP(
+      as.matrix(X_cell_gxe), as.matrix(W_gxe), TRUE,
+      gxe_modelcond_engine == "donor", solvers
+    )
   }
   # process condition
   if (isCondition) {

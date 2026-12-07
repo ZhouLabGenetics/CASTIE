@@ -15,9 +15,11 @@ check <- function(x, y) {
   stopifnot(length(x) == length(y), max(abs(as.numeric(x) - as.numeric(y))) < 2e-5)
 }
 init <- CASTIE:::.step1_tau_init
-stopifnot(identical(init(c(0, 0), 3), numeric(3)),
-          identical(init(c(1, .1, 0), 3), c(1, .1, 0)),
-          inherits(try(init(c(1, NA, 0), 3), silent = TRUE), "try-error"))
+stopifnot(
+  identical(init(c(0, 0), 3), numeric(3)),
+  identical(init(c(1, .1, 0), 3), c(1, .1, 0)),
+  inherits(try(init(c(1, NA, 0), 3), silent = TRUE), "try-error")
+)
 set_I_mat_inR(ids)
 set_EMat(matrix(E))
 setupSparseGRM_new(as(Matrix(K, sparse = TRUE), "generalMatrix"))
@@ -25,13 +27,15 @@ set_useGRMtoFitNULL(TRUE)
 set_isSparseGRM(TRUE)
 set_store_sigma(FALSE)
 set_num_Kmat(3L)
-set_usePCG(FALSE)  # GRM must route correctly even without an explicit flag.
+set_usePCG(FALSE) # GRM must route correctly even without an explicit flag.
 for (slope in c(0, .4)) {
   tau <- c(1, .6, slope)
   S <- D + tau[2] * V + slope * VE
   check(getPCG1ofSigmaAndVector_multiV(W, tau, b, 500L, 1e-12, FALSE), solve(S, b))
-  check(as.matrix(gettI_Sigma_I_multiV(W, tau, 500L, 1e-12, FALSE)),
-        crossprod(Z, solve(S, Z)))
+  check(
+    as.matrix(gettI_Sigma_I_multiV(W, tau, 500L, 1e-12, FALSE)),
+    crossprod(Z, solve(S, Z))
+  )
   stopifnot(!prepareSigmaInvSMW_multiV(W, tau))
   check(getSigma_G_noV(W, tau, b, 500L, 1e-12, FALSE), solve(D + .6 * V, b))
 }
@@ -40,8 +44,10 @@ iX <- solve(S, X)
 cov <- solve(crossprod(X, iX))
 P <- solve(S) - iX %*% cov %*% t(iX)
 py <- drop(P %*% b)
-a <- getAIScore_multiV_eMat(b, X, W, tau, c(1L, 0L, 0L), drop(solve(S, b)),
-                            iX, cov, 8L, 500L, 1e-12, 1, FALSE)
+a <- getAIScore_multiV_eMat(
+  b, X, W, tau, c(1L, 0L, 0L), drop(solve(S, b)),
+  iX, cov, 8L, 500L, 1e-12, 1, FALSE
+)
 check(a$PY, py)
 check(a$YPAPY, c(crossprod(py, V %*% py), crossprod(py, VE %*% py)))
 derivatives <- cbind(V %*% py, VE %*% py)
