@@ -6,6 +6,7 @@
 #include <chrono>         // std::chrono::seconds
 // std::this_thread::sleep_for (std::chrono::seconds(1));
 #include <cstdio>         // std::remove
+#include <cstdlib>        // std::getenv
 #include <fstream>
 #include <string.h>
 // Currently, omp does not work well, will check it later
@@ -177,9 +178,10 @@ void setAssocTest_GlobalVarsInCPP(std::string t_impute_method,
 void setGxEModelCondInCPP(arma::mat & t_X_cell_gxe,
                           arma::mat & t_W_gxe,
                           bool t_enable,
-                          bool t_donor_engine)
+                          bool t_donor_engine, Rcpp::List t_grm_solvers)
 {
 	ptr_gSAIGEobj->set_gxe_modelcond(t_X_cell_gxe, t_W_gxe, t_enable, t_donor_engine);
+	ptr_gSAIGEobj->m_gxe_grm_solvers = t_grm_solvers;
 }
 
 
@@ -325,6 +327,10 @@ void mainMarkerInCPP(
   std::vector<double> varTVec(q, arma::datum::nan);
   std::vector<double> pvalNAVec(q, arma::datum::nan);
 
+  const char* batch_env = std::getenv("CASTIE_GXC_GRM_BATCH");
+  // Use the validated multi-RHS path for eligible GRM fits by default.
+  // Set CASTIE_GXC_GRM_BATCH=0 to compare with the scalar reference.
+  const bool batch_requested = !batch_env || std::string(batch_env)=="1";
   bool isCondition = ptr_gSAIGEobj->m_isCondition;
   //if(isCondition){
   std::vector<double> Beta_cVec(q, arma::datum::nan);         // beta value for ALT allele
@@ -808,249 +814,47 @@ void mainMarkerInCPP(
     arma::vec evec;
     if(g_isgxe && pval < g_pval_cutoff_for_gxe){
 	ptr_gSAIGEobj->assign_for_itrait(i_mt);
-	const bool use_donor_gxe =
-		ptr_gSAIGEobj->m_gxe_modelcond && ptr_gSAIGEobj->m_gxe_donorcond;
-
-  	//std::cout << "Here3 G x E" << std::endl;
-    	unsigned int qg = 1;
-    	unsigned int nrow_e = g_emat.n_rows;
-	arma::mat P2Mat_g;
-    	arma::mat VarInvMat_g(qg, qg);
-    	arma::mat VarMat_g(qg, qg);
-    	arma::vec TstatVec_g(qg);
-    	arma::vec pVec_g(qg);
-    	arma::vec MAFVec_g(qg);
-    	arma::vec w0G2_cond_Vec_g(qg);
-	arma::vec gyVec_g(qg);
-    	gyVec_g(0) = gy;
-    	double qsum_g = arma::accu(gyVec_g);
-    	arma::vec qsumVec_g(qg);
-    	qsumVec_g(0) = qsum_g;
-    	std::string Beta_c_ge_str;
-    	std::string seBeta_c_ge_str;
-    	std::string pval_noSPA_c_ge_str;
-    	std::string pval_c_ge_str;
-    	arma::vec t_GVec1;
-	//for SKAT test
-	arma::mat P1Matge;
-	arma::mat P2Matge;
-	arma::mat VarMatge(ne, ne);
-	//
-
-    	arma::vec Score_c_ge_vec(ne);
-	//arma::vec mu_old = ptr_gSAIGEobj->m_mu_mt.col(i_mt);
-        //arma::vec mu_new = mu_old % arma::exp(Beta * gtildeVec);
-        //arma::vec mu_new = mu_old % arma::exp(Beta * t_GVec);
-	//std::cout << "HEREa0" << std::endl;
-	//double Tstat_g_diff = dot(gtildeVec, mu_new-mu_old);
-        //std::cout << "Tstat_g_diff " << Tstat_g_diff << std::endl;
-	//std::cout << "Tstat " << Tstat << std::endl;
-
-	if(!use_donor_gxe){
-	P2Mat_g.set_size(nrow_e, qg);
-	if((ptr_gSAIGEobj->g_I_longl_mat.n_cols != ptr_gSAIGEobj->g_I_longl_mat.n_rows) && (t_GVec.n_elem < ptr_gSAIGEobj->m_y_gxe_mt.n_rows)){
-		t_GVec1 = (ptr_gSAIGEobj->g_I_longl_mat) * t_GVec;
-		indexNonZeroVec_arma = arma::find(t_GVec1 > 0.0);
-		indexZeroVec_arma = arma::find(t_GVec1 == 0.0);
-		gtildeVec.set_size(t_GVec1.n_elem);
-	}else{
-
-		t_GVec1 = t_GVec;
-	}
-
-	if((ptr_gSAIGEobj->g_I_longl_mat.n_cols != ptr_gSAIGEobj->g_I_longl_mat.n_rows) && (t_GVec.n_elem < ptr_gSAIGEobj->m_y_gxe_mt.n_rows)){
-	//if(t_GVec.n_elem < ptr_gSAIGEobj->m_y.n_elem){
-	        //t_GVec1 = ptr_gSAIGEobj->g_I_longl_mat * t_GVec;
-  		//if(!is_gtilde){
-			//std::cout << "HEREa0a_0" << std::endl;
-                ptr_gSAIGEobj->getadjGFast_gxe(t_GVec1, gtildeVec, indexNonZeroVec_arma);
-			//std::cout << "HEREa0a_1" << std::endl;
-        	//}
-	 }else{
-		t_GVec1 = t_GVec;
-			//std::cout << "HEREa0a_2" << std::endl;
-  		if(!is_gtilde){
-                	ptr_gSAIGEobj->getadjGFast_gxe(t_GVec1, gtildeVec, indexNonZeroVec_arma);
-        	}
-			//std::cout << "HEREa0a_3" << std::endl;
-
-	 }
-
-
-	//arma::vec mu_gxe_old = ptr_gSAIGEobj->m_mu_gxe_mt.col(i_mt);
-	//arma::vec mu_gxe_new = mu_gxe_old % arma::exp(Beta * gtildeVec);
-	//arma::vec mu_gxe_new = mu_gxe_old % arma::exp(Beta * t_GVec1);
-	//(ptr_gSAIGEobj->m_res_gxe_mt).col(i_mt) = ptr_gSAIGEobj->m_y_gxe_mt.col(i_mt) - mu_gxe_new;
-
-
-	w0G2_cond_Vec_g(0) = 1;
-     	TstatVec_g(0) = Tstat;
-     	//TstatVec_g(0) = Tstat - Tstat_g_diff;
-	pVec_g(0) = pval;
-	MAFVec_g(0) = MAF;
-	//t_P2Vec.print("t_P2Vec");
-
-    ptr_gSAIGEobj->set_flagSparseGRM_cur(false);
-    if(isSingleVarianceRatio){
-       //std::cout << "Here2f mainMarkerInCPP" << std::endl;
-       ptr_gSAIGEobj->assignSingleVarianceRatio(ptr_gSAIGEobj->m_flagSparseGRM_cur, false,false);
-       //std::cout << "Here2g mainMarkerInCPP" << std::endl;
-    }else{
-       //std::cout << "Here2gb mainMarkerInCPP" << std::endl;
-       hasVarRatio = ptr_gSAIGEobj->assignVarianceRatio(MAC, ptr_gSAIGEobj->m_flagSparseGRM_cur, false,false);
-       //std::cout << "Here2gc mainMarkerInCPP" << std::endl;
-    }
-
-
-
-
-	//std::cout << "HEREa1" << std::endl;
-	//std::cout << "gtildeVec " << gtildeVec.n_elem << std::endl;
-	//std::cout << "(ptr_gSAIGEobj->m_mu2_gxe_mt) " << (ptr_gSAIGEobj->m_mu2_gxe_mt).n_rows << " " << (ptr_gSAIGEobj->m_mu2_gxe_mt).n_cols << std::endl;
-        //if(t_P2Vec.n_elem == 0){
-	//
-	//
-	//(ptr_gSAIGEobj->m_tauvec_mt).print("ptr_gSAIGEobj->m_tauvec_mt");
-
-                if(!ptr_gSAIGEobj->m_flagSparseGRM_cur){
-                        t_P2Vec = gtildeVec % ((ptr_gSAIGEobj->m_mu2_gxe_mt).col(i_mt)) *((ptr_gSAIGEobj->m_tauvec_mt)(0,i_mt));
-                }else{
-                        t_P2Vec = ptr_gSAIGEobj->getSigma_G_V(gtildeVec, 500, 1e-5);
-                }
-        //}
-
-	//std::cout << "ptr_gSAIGEobj->m_varRatioVal null" << ptr_gSAIGEobj->m_varRatioVal << std::endl;
-	//std::cout << "HEREa1a" << std::endl;
-	//std::cout << "P2Mat_g " << P2Mat_g.n_rows << " " << P2Mat_g.n_cols << std::endl;
-	//std::cout << "t_P2Vec " << t_P2Vec.n_elem << std::endl;
-	P2Mat_g.col(0) = sqrt(ptr_gSAIGEobj->m_varRatioVal)*t_P2Vec;
-	//std::cout << "HEREa1b" << std::endl;
-	VarMat_g = sqrt(ptr_gSAIGEobj->m_varRatioVal)*gtildeVec.t() * P2Mat_g;
-	//VarMat_g.print("VarMat_g");
-	//std::cout << "HEREa1c" << std::endl;
-	VarInvMat_g = VarMat_g.i();
-	//std::cout << "HEREa2" << std::endl;
-
-	ptr_gSAIGEobj->assignConditionFactors(
-                                        P2Mat_g,
-                                        VarInvMat_g,
-                                        VarMat_g,
-                                        TstatVec_g,
-                                        w0G2_cond_Vec_g,
-                                        MAFVec_g,
-                                        qsumVec_g,
-                                        gtildeVec,
-                                        pVec_g);
-	// assignConditionFactors() changes m_numMarker_cond from the value used by
-	// the earlier trait assignment (normally zero here) to the synthetic
-	// one-marker G conditioning set.  Refresh m_startic/m_endic before the
-	// legacy variance-ratio or cell-reference path indexes those matrices.
-	// The donor engine bypasses this block and does not use these indices.
-	ptr_gSAIGEobj->assign_for_itrait(i_mt);
-	if(ptr_gSAIGEobj->m_gxe_modelcond){
-		// exact Var(T_G), Sigma^-1 g~ and the cell-level T_G for model-based conditioning
-		ptr_gSAIGEobj->prepare_gxe_condG(gtildeVec, g_emat, ne);
-	}
-	}
-	//std::cout << "HEREa3" << std::endl;
-	double Beta_ge, seBeta_ge, pval_ge, Tstat_ge, varT_ge, pval_noSPA_ge, Beta_c_ge, seBeta_c_ge, pval_c_ge, Tstat_c_ge, varT_c_ge, pval_noSPA_c_ge, gy_ge, altFreq_ge;
-	arma::vec gtildeVec_ge, t_P2Vec_ge, t_GEVec;
-	arma::rowvec G1tilde_P_G2tilde_Vec_ge;
-	arma::mat G1tilde_P_G2tilde_Mat_ge(ne, TstatVec_g.n_elem);
-	bool isSPAConverge_ge, is_gtilde_ge, is_region_ge, is_Firth_ge, is_FirthConverge_ge;
-	unsigned int ksub;
-
-	if(!use_donor_gxe && g_is_permute_ginge){
-		arma::vec t_GVec_permute = t_GVec.elem(g_permute_ginge_indices);
-        	if((ptr_gSAIGEobj->g_I_longl_mat.n_cols != ptr_gSAIGEobj->g_I_longl_mat.n_rows) && (t_GVec.n_elem < ptr_gSAIGEobj->m_y_gxe_mt.n_rows)){
-                	t_GVec1 = (ptr_gSAIGEobj->g_I_longl_mat) * t_GVec_permute;
-                	indexNonZeroVec_arma = arma::find(t_GVec1 > 0.0);
-                	indexZeroVec_arma = arma::find(t_GVec1 == 0.0);
-                	gtildeVec.set_size(t_GVec1.n_elem);
-        	}else{
-
-                	t_GVec1 = t_GVec_permute;
-        	}
-	}
-
-	if(use_donor_gxe){
-		arma::vec donor_G = t_GVec;
-		if(g_is_permute_ginge){
-			donor_G = t_GVec.elem(g_permute_ginge_indices);
-		}
-		ptr_gSAIGEobj->prepare_gxe_condG_donor(donor_G, g_emat, ne);
-	}
-
-
-	for(unsigned int k = 0; k < ne; k++){
-      	    ksub = i_mt * ne + k;
-	    bool iswege = (g_isswemat(i_mt, k) == 1);
-	    if(use_donor_gxe){
-		ptr_gSAIGEobj->getMarkerPval_gxe_donor(
-			k,
-			iswege,
-			Beta_c_ge,
-			seBeta_c_ge,
-			pval_c_ge,
-			pval_noSPA_c_ge,
-			Tstat_c_ge,
-			varT_c_ge,
-			G1tilde_P_G2tilde_Vec_ge
-		);
-	    }else{
-	    evec = g_emat.col(ksub);
-	    if(g_is_permute_e){	
-		arma::vec evec_permute = evec.elem(g_permute_e_indices);
-		t_GEVec = t_GVec1 % evec_permute;
-	    }else{
-	    	t_GEVec = t_GVec1 % evec;
-	    }		
-
-	    //if(info == "1:170085453:C:A"){
-	    //if(info == "1:169802760:G:T"){
-	    	//t_GVec1.save("geno_1_170085453_C_A.csv", arma::csv_ascii);	
-	    //	t_GVec1.save("geno_1_169802760_G_T.csv", arma::csv_ascii);	
-	    	//evec.save("pseudotime_1_170085453_C_A.csv", arma::csv_ascii);	
-	    	//(ptr_gSAIGEobj->m_y_mt).save("SELL_1_170085453_C_A.csv", arma::csv_ascii);	
-	    //}	
-		
-
-	    //std::cout << "t_GEVec(0) " << t_GEVec(0) << std::endl;
-	    //std::cout << "t_GEVec.n_elem " << t_GEVec.n_elem << std::endl;
-	    //std::cout << "t_GVec1.n_elem " << t_GVec1.n_elem << std::endl;
-	    //t_GEVec = gtildeVec % evec;
-	    //
-	    //
-	    //double corGandGE = calculatePearsonCorrelation(t_GVec1, evec);
-	    //std::cout << "corGandGE " << corGandGE << std::endl;
-	    //
-	    altFreq_ge = arma::mean(t_GEVec)/2;
-	    is_gtilde_ge = false;
-	    gtildeVec_ge.clear();
-	    t_P2Vec_ge.clear();
-	    G1tilde_P_G2tilde_Vec_ge.clear();
-
-		
-	    if(!ptr_gSAIGEobj->m_flagSparseGRM_cur){
-	        //std::cout << "ksub c " << ksub << std::endl;
-	    	ptr_gSAIGEobj->m_varRatioVal = ptr_gSAIGEobj->m_varRatio_null_eg_mt(k,i_mt);		
-	//	ptr_gSAIGEobj->m_varRatio_null_eg(k);
-	    }else{
-	    	ptr_gSAIGEobj->m_varRatioVal =  ptr_gSAIGEobj->m_varRatio_sparse_eg_mt(k,i_mt);
-	//	ptr_gSAIGEobj->m_varRatioVal = ptr_gSAIGEobj->m_varRatio_sparse_eg(k);
-	    }
-
-//std::cout << "HEREa4" << std::endl;
-	    //std::cout << "ptr_gSAIGEobj->m_varRatioVa null_eg " << ptr_gSAIGEobj->m_varRatioVal << std::endl;
-	    //
-	   
-	    Unified_getMarkerPval_gxe(
-                    t_GEVec,
-                          false, // bool t_isOnlyOutputNonZero,
-	                          indexNonZeroVec_arma, indexZeroVec_arma, Beta_ge, seBeta_ge, pval_ge, pval_noSPA_ge, Tstat_ge, gy_ge, varT_ge, altFreq_ge, isSPAConverge_ge, gtildeVec_ge, is_gtilde_ge, is_region_ge, t_P2Vec_ge, true, Beta_c_ge, seBeta_c_ge, pval_c_ge, pval_noSPA_c_ge, Tstat_c_ge, varT_c_ge, G1tilde_P_G2tilde_Vec_ge, is_Firth_ge, is_FirthConverge_ge, false, true, false, iswege);
-	    }
-	//std::cout << "HEREa5" << std::endl;
-
+        if (!ptr_gSAIGEobj->m_gxe_modelcond)
+            Rcpp::stop("Exact GxC conditioning was not initialized.");
+        const bool use_donor_gxe = ptr_gSAIGEobj->m_gxe_donorcond;
+        const bool batch = batch_requested && !use_donor_gxe && !g_is_permute_e &&
+            !g_is_permute_ginge && !Rf_isNull(ptr_gSAIGEobj->m_gxe_grm_solvers[i_mt]) &&
+            double(ptr_gSAIGEobj->m_n_gxe)*(1.+ne) <= 16000000.;
+        arma::mat batch_result;
+        std::string Beta_c_ge_str, seBeta_c_ge_str, pval_noSPA_c_ge_str, pval_c_ge_str;
+        arma::vec cell_G;
+        if (use_donor_gxe) {
+            ptr_gSAIGEobj->prepare_gxe_condG_donor(t_GVec, g_emat, ne);
+        } else if (batch) {
+            cell_G = ptr_gSAIGEobj->g_I_longl_mat * t_GVec;
+            batch_result = ptr_gSAIGEobj->getMarkerPval_gxe_grm_batch(cell_G, g_emat, ne, g_isswemat);
+        } else {
+            cell_G = ptr_gSAIGEobj->g_I_longl_mat * t_GVec;
+            arma::uvec nz = arma::find(cell_G != 0);
+            arma::vec adj;
+            ptr_gSAIGEobj->getadjGFast_gxe(cell_G, adj, nz);
+            ptr_gSAIGEobj->prepare_gxe_condG(adj, g_emat, ne);
+            if (g_is_permute_ginge) {
+                cell_G = ptr_gSAIGEobj->g_I_longl_mat * t_GVec.elem(g_permute_ginge_indices);
+            }
+        }
+        for (unsigned int k=0; k<ne; ++k) {
+            const bool sandwich = (g_isswemat(i_mt, k) == 1);
+            double Beta_c_ge, seBeta_c_ge, pval_c_ge, pval_noSPA_c_ge, score, var;
+            arma::rowvec cov;
+            if (use_donor_gxe) {
+                ptr_gSAIGEobj->getMarkerPval_gxe_donor(k, sandwich, Beta_c_ge, seBeta_c_ge,
+                    pval_c_ge, pval_noSPA_c_ge, score, var, cov);
+            } else if (batch) {
+                Beta_c_ge=batch_result(k,0); seBeta_c_ge=batch_result(k,1);
+                pval_c_ge=batch_result(k,2); pval_noSPA_c_ge=batch_result(k,3);
+            } else {
+                arma::vec e = g_emat.col(i_mt * ne + k);
+                if (g_is_permute_e) e = e.elem(g_permute_e_indices).eval();
+                arma::vec ge = cell_G % e;
+                ptr_gSAIGEobj->getMarkerPval_gxe_cell(ge, sandwich, Beta_c_ge, seBeta_c_ge,
+                    pval_c_ge, pval_noSPA_c_ge);
+            }
     char pValueBuf[100];
     sprintf(pValueBuf, "%.6E", pval_c_ge);
     pval_c_ge_double_vec(k) = pval_c_ge;
@@ -1062,55 +866,13 @@ void mainMarkerInCPP(
 	//std::cout << "pval_c_ge first " << pval_c_ge << std::endl;
 	//std::cout << "pval_ge " << pval_ge << std::endl;
 
-			G1tilde_P_G2tilde_Mat_ge.row(k) = G1tilde_P_G2tilde_Vec_ge;
-			//pval_c_ge_vec.at(k) = std::to_string(pval_c_ge);
-			pval_c_ge_vec.at(k) = pValueBuf;	
-			//Beta_c_ge_vec.at(k) = std::to_string(Beta_c_ge);
-			Beta_c_ge_vec.at(k) = std::to_string(Beta_c_ge * (1 - 2*flip));  // flip sign when ALT is major (AF_Allele2>0.5), matching main-effect Beta at L727/735
-			//Beta_c_ge_vec.at(k) = std::to_string(Beta_ge);
-			//seBeta_c_ge_vec.at(k) = std::to_string(seBeta_c_ge);
-			seBeta_c_ge_vec.at(k) = std::to_string(seBeta_c_ge);
-			//seBeta_c_ge_vec.at(k) = std::to_string(seBeta_ge);
-			 sprintf(pValueBuf, "%.6E", pval_noSPA_c_ge);
-			//pval_noSPA_c_ge_vec.at(k) = std::to_string(pval_noSPA_c_ge);
-			//pval_noSPA_c_ge_vec.at(k) = std::to_string(pval_noSPA_ge);
-			pval_noSPA_c_ge_vec.at(k) = pValueBuf;
-			Score_c_ge_vec(k) = Tstat_c_ge;
-			//Score_c_ge_vec(k) = Tstat_ge;
-	//if(ne > 1){ 
-	//     P1Matge.row(k) = sqrt(ptr_gSAIGEobj->m_varRatioVal)*(gtildeVec_ge.t());
-	//     P2Matge.col(k) = sqrt(ptr_gSAIGEobj->m_varRatioVal)*t_P2Vec_ge;
-	//}
-
+            pval_c_ge_vec.at(k) = pValueBuf;
+            Beta_c_ge_vec.at(k) = std::to_string(Beta_c_ge * (1 - 2*flip));
+            seBeta_c_ge_vec.at(k) = std::to_string(seBeta_c_ge);
+            sprintf(pValueBuf, "%.6E", pval_noSPA_c_ge);
+            pval_noSPA_c_ge_vec.at(k) = pValueBuf;
         }
-        //std::cout << "HEREa5c" << std::endl;
-	//
-	/*
-	if(ne > 1){
-	VarMatge = P1Matge * P2Matge;
-	arma::mat VarMatge_temp = G1tilde_P_G2tilde_Mat_ge * (ptr_gSAIGEobj->m_VarInvMat_cond).cols((ptr_gSAIGEobj->m_startic), (ptr_gSAIGEobj->m_endic)) * ((G1tilde_P_G2tilde_Mat_ge).t());
-	arma::mat VarMatge_c = VarMatge - VarMatge_temp;
-	arma::vec r_corr = {0.000}; //SKAT test
-	double Pvalue_SKATO, Pvalue_Burden, Pvalue_SKAT, BETA_Burden, SE_Burden;
-	int error_code;
-	get_SKAT_pvalue_cpp(Score_c_ge_vec,
-                VarMatge,
-                r_corr,
-                Pvalue_SKATO,
-                Pvalue_Burden,
-                Pvalue_SKAT,
-                BETA_Burden,
-                SE_Burden,
-                error_code
-                );
-	char pValueBuf2[100];
-	sprintf(pValueBuf2, "%.6E", Pvalue_SKAT);
-	pval_SKAT_ge_cVec.at(j_mt) = pValueBuf2;
-
-	}
-	*/
-
-	if(ne > 1){
+        if(ne > 1){
            arma::uvec nonMissingPvalVecIndforCCT = arma::find(pval_c_ge_double_vec >= 0);
            arma::vec nonMissingPvalVecforCCT = pval_c_ge_double_vec.elem(nonMissingPvalVecIndforCCT);
            double cctpval = CCT_cpp(nonMissingPvalVecforCCT);
@@ -1352,51 +1114,6 @@ void Unified_getMarkerPval(
 
 
 // a unified function to get marker-level p-value
-void Unified_getMarkerPval_gxe(
-                           arma::vec & t_GVec,
-                           bool t_isOnlyOutputNonZero,
-                           arma::uvec & t_indexForNonZero_vec,
-                           arma::uvec & t_indexForZero_vec,
-                           double& t_Beta,
-                           double& t_seBeta,
-                           double& t_pval,
-                           double& t_pval_noSPA,
-                           double& t_Tstat,
-                           double& t_gy,
-                           double& t_varT,
-                           double t_altFreq,
-                           bool & t_isSPAConverge,
-                           arma::vec & t_gtilde,
-                           bool & is_gtilde,
-                           bool  is_region,
-                           arma::vec & t_P2Vec,
-                           bool t_isCondition,
-                           double& t_Beta_c,
-                           double& t_seBeta_c,
-                           double& t_pval_c,
-                           double& t_pval_noSPA_c,
-                           double& t_Tstat_c,
-                           double& t_varT_c,
-                           arma::rowvec & t_G1tilde_P_G2tilde_Vec,
-                           bool & t_isFirth,
-                           bool & t_isFirthConverge,
-                           bool t_isER,
-                           bool t_isnoadjCov,
-                           bool t_isSparseGRM, 
-			   bool t_isswV)
-{
-    if(t_isOnlyOutputNonZero == true)
-      Rcpp::stop("When using SAIGE method to calculate marker-level p-values, 't_isOnlyOutputNonZero' should be false.");
-
-
-    ptr_gSAIGEobj->getMarkerPval_gxe(t_GVec, t_indexForNonZero_vec, t_indexForZero_vec, t_Beta, t_seBeta, t_pval, t_pval_noSPA, t_altFreq, t_Tstat, t_gy, t_varT, t_isSPAConverge, t_gtilde, is_gtilde, is_region, t_P2Vec, t_isCondition, t_Beta_c, t_seBeta_c, t_pval_c, t_pval_noSPA_c, t_Tstat_c, t_varT_c, t_G1tilde_P_G2tilde_Vec, t_isFirth, t_isFirthConverge, t_isER, t_isnoadjCov, t_isSparseGRM, t_isswV); //SAIGE_new.cpp
-
-    //t_indexForNonZero_vec.clear();
-
-}
-
-
-
 //////// ---------- Main functions to set objects for different genotype format --------- ////////////
 
 // [[Rcpp::export]]
@@ -1512,6 +1229,8 @@ void setSAIGEobjInCPP(arma::mat & t_XVX,
 {
 	//t_SigmaMat_sp.print("t_SigmaMat_sp");
   // check SAIGE.cpp
+  delete ptr_gSAIGEobj;
+  ptr_gSAIGEobj = nullptr;
   ptr_gSAIGEobj = new SAIGE::SAIGEClass(
 	t_XVX,
         t_XXVX_inv,
@@ -4874,7 +4593,9 @@ arma::fvec getPCG1ofSigmaAndVector_multiV(arma::fvec& wVec,  arma::fvec& tauVec,
         // Check if we can use the optimized analytical solution
         // Use Case 1 when: no E matrix OR E matrix exists but τ[2] = 0 (E term vanishes)
         // Skip if g_usePCG is set, which forces Case 3 (PCG iteration fallback)
-        bool use_base_optimization = !g_usePCG &&
+        // A GRM couples donors. Neither independent-donor inverse below
+        // represents that covariance, even when the context variance is zero.
+        bool use_base_optimization = !g_usePCG && !g_isGRM &&
                                      ((g_EMat.n_rows == 0) ||
                                       (tauVec.n_elem >= 3 && tauVec(2) == 0));
         
@@ -4913,7 +4634,7 @@ arma::fvec getPCG1ofSigmaAndVector_multiV(arma::fvec& wVec,  arma::fvec& tauVec,
                     }
                 }
             }
-        } else if (!g_usePCG && g_EMat.n_rows > 0 && tauVec.n_elem >= 3 && tauVec(2) != 0) {
+        } else if (!g_usePCG && !g_isGRM && g_EMat.n_rows > 0 && tauVec.n_elem >= 3 && tauVec(2) != 0) {
             // Case 2: E matrix present with non-zero τ[2], use Woodbury formula for low-rank update
             // Debug and fix E matrix dimensions
             int k_raw = g_EMat.n_rows;
@@ -5352,7 +5073,7 @@ bool prepareSigmaInvSMW_multiV(arma::fvec& wVec, arma::fvec& tauVec) {
 
     // Mirror the Case 2 preconditions in getPCG1ofSigmaAndVector_multiV.
     if (g_isStoreSigma)               return false;
-    if (g_usePCG)                     return false;
+    if (g_usePCG || g_isGRM)          return false;
     if (g_EMat.n_rows == 0)           return false;
     if (tauVec.n_elem < 3)            return false;
     if (tauVec(2) == 0)               return false;
@@ -7096,7 +6817,34 @@ arma::fvec getPCG1ofSigmaAndVector_noV(arma::fvec& wVec,  arma::fvec& tauVec, ar
         // This function handles the noV (no dynamic covariates) case
         // The covariance model is similar to the base case: σ = τ[0] * W^(-1) + τ[1] * Z^T * Z
         
-        if (tauVec.n_elem < 2 || tauVec(1) == 0) {
+        // The sparse variance-ratio denominator uses the noV operator, not
+        // the full context covariance. Preserve its GRM in the solve.
+        if (g_isGRM && tauVec.n_elem >= 2 &&
+            (tauVec(1) != 0 || g_T_longl_mat.n_rows > 0)) {
+            arma::fvec r = bVec;
+            // The residual diagonal is positive and does not need genotype
+            // state. The operator itself includes all requested GRM terms.
+            const arma::fvec minv = wVec / tauVec(0);
+            arma::fvec z = minv % r, p = z;
+            float rz = arma::dot(r, z);
+            for (int iter = 0; arma::dot(r, r) > tolPCG; ++iter) {
+                if (iter >= maxiterPCG)
+                    Rcpp::stop("noV GRM PCG did not converge within maxiterPCG");
+                arma::fvec Ap = getCrossprod_noV(p, wVec, tauVec, LOCO);
+                const float curvature = arma::dot(p, Ap);
+                if (!(curvature > 0) || !std::isfinite(curvature))
+                    Rcpp::stop("noV GRM PCG encountered invalid curvature");
+                const float alpha = rz / curvature;
+                xVec += alpha * p;
+                r -= alpha * Ap;
+                z = minv % r;
+                const float next_rz = arma::dot(r, z);
+                if (!std::isfinite(next_rz))
+                    Rcpp::stop("noV GRM PCG encountered a non-finite residual");
+                p = z + (next_rz / rz) * p;
+                rz = next_rz;
+            }
+        } else if (tauVec.n_elem < 2 || tauVec(1) == 0) {
             // Simple diagonal case: σ = τ[0] * W^(-1)
             xVec = (wVec / tauVec(0)) % bVec;
         } else {
@@ -9527,11 +9275,9 @@ int nrun, int maxiterPCG, float tolPCG, float traceCVcutoff, bool LOCO){
                      }
                 }
         }else{
-               //Ibvec = g_I_longl_mat.t() * PY1;
-                //Ibvec = g_I_longl_mat_t * PY1;
-                std::cout << "Ibvec.n_elem " << Ibvec.n_elem << std::endl;
-
                 if(g_isGRM){
+                        // Reduce cell scores to one entry per donor before K.
+                        Ibvec = g_I_longl_mat_t * PY1;
                         GRM_I_bvec = getCrossprodMatAndKin(Ibvec, LOCO);
                 }
 
@@ -9568,7 +9314,11 @@ int nrun, int maxiterPCG, float tolPCG, float traceCVcutoff, bool LOCO){
                         }*/
                         APYmat.col(i) = APY;
                         PAPY_1 = getPCG1ofSigmaAndVector_multiV(wVec, tauVec, APY, maxiterPCG, tolPCG, LOCO);
-                        PAPY = PAPY_1 - Sigma_iX * (cov * (Sigma_iXt * PAPY_1));
+                        // For the GRM fit, apply P to APY: Sigma_iXt already
+                        // contains one inverse, so its argument is APY, not
+                        // Sigma^{-1} APY. Leave the legacy no-GRM fit unchanged.
+                        const arma::fvec& projection_rhs = g_isGRM ? APY : PAPY_1;
+                        PAPY = PAPY_1 - Sigma_iX * (cov * (Sigma_iXt * projection_rhs));
                         for(int j=0; j<=i; j++){
                                 AI(i,j) = arma::dot(APYmat.col(j), PAPY);
                                 if(j !=i){

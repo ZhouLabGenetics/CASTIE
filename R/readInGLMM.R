@@ -89,15 +89,12 @@ ReadModel <- function(GMMATmodelFile = "", chrom = "", LOCO = TRUE, is_Firth_bet
         chromList <- c(1:22)
         chromList <- chromList[which(chromList != chrom_v3)]
         modglmm <- removeLOCOResult(chromList, modglmm)
-        if (!is.null(modglmm$LOCOResult[[chrom_v3]])) {
-          modglmm$fitted.values <- modglmm$LOCOResult[[chrom_v3]]$fitted.values
-          modglmm$residuals <- modglmm$LOCOResult[[chrom_v3]]$residuals
-          modglmm$obj.noK <- modglmm$LOCOResult[[chrom_v3]]$obj.noK
-          if (is_Firth_beta) {
-            if (!is.null(modglmm$LOCOResult[[chrom_v3]]$offset)) {
-              modglmm$offset <- modglmm$LOCOResult[[chrom_v3]]$offset
-            }
-          }
+        chr_fit <- modglmm$LOCOResult[[chrom_v3]]
+        if (!is.null(chr_fit$fitted.values)) {
+          modglmm$fitted.values <- chr_fit$fitted.values
+          modglmm$residuals <- chr_fit$residuals
+          modglmm$obj.noK <- chr_fit$obj.noK
+          if (!is.null(chr_fit$offset)) modglmm$offset <- chr_fit$offset
         }
         # modglmm$offset = modglmm$LOCOResult[[chrom_v3]]$linear.predictors -  modglmm$LOCOResult[[chrom_v3]]$coefficients[1]
         modglmm$LOCOResult[chrom_v3] <- list(NULL)
@@ -112,6 +109,8 @@ ReadModel <- function(GMMATmodelFile = "", chrom = "", LOCO = TRUE, is_Firth_bet
     gc()
   }
 
+  if (is.null(modglmm$fitted.values))
+    stop("No fitted values for this chromosome/LOCO setting. For low-memory LOCO use the matching _chrN.rda, or _noLOCO.rda with LOCO=FALSE.")
   modglmm$mu <- as.vector(modglmm$fitted.values)
   ## clean
   modglmm$fitted.values <- NULL
@@ -184,7 +183,8 @@ ReadModel <- function(GMMATmodelFile = "", chrom = "", LOCO = TRUE, is_Firth_bet
 
 
   if (is.null(modglmm$offset)) {
-    modglmm$offset <- rep(0, nrow(modglmm$X))
+    # Repeated-cell fits discard X above, but still have one mean per cell.
+    modglmm$offset <- numeric(N)
   }
 
 
@@ -248,6 +248,8 @@ ReadModel <- function(GMMATmodelFile = "", chrom = "", LOCO = TRUE, is_Firth_bet
 
 Get_Variance_Ratio <- function(varianceRatioFile, cateVarRatioMinMACVecExclude, cateVarRatioMaxMACVecInclude, isGroupTest, isSparseGRM, useSparseGRMtoFitNULL) {
   iscateVR <- FALSE
+  # Kept as placeholders for the native object constructor. GxC never reads a VR.
+  ratioVec_null_eg <- ratioVec_sparse_eg <- -1
   # check variance ratio
   if (!file.exists(varianceRatioFile)) {
     if (varianceRatioFile != "") {
@@ -299,22 +301,6 @@ Get_Variance_Ratio <- function(varianceRatioFile, cateVarRatioMinMACVecExclude, 
         ratioVec_null_sample <- ratioVec_null_noXadj
       }
       cat("variance Ratio ratioVec_null_sample is ", ratioVec_null_sample, "\n")
-      egindex <- which(varRatioData[, 3] == 0 & varRatioData[, 2] == "null")
-      if (length(egindex) > 0) {
-        ratioVec_null_eg <- varRatioData[egindex, 1]
-        ratioVec_null_eg <- as.numeric(ratioVec_null_eg)
-      } else {
-        ratioVec_null_eg <- c(-1)
-      }
-
-      egindex <- which(varRatioData[, 3] == 0 & varRatioData[, 2] == "sparse")
-      if (length(egindex) > 0) {
-        ratioVec_sparse_eg <- varRatioData[egindex, 1]
-        ratioVec_sparse_eg <- as.numeric(ratioVec_sparse_eg)
-      } else {
-        ratioVec_sparse_eg <- c(-1)
-      }
-
       if (length(ratioVec_null) > 1) {
         iscateVR <- TRUE
         nrv <- length(ratioVec_null)

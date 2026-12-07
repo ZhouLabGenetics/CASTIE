@@ -62,7 +62,7 @@ option_list <- list(
   make_option("--memoryChunk", type="numeric", default=2,
    help="Optional. Size (Gb) for each memory chunk [default=2]"),
   make_option("--tauInit", type="character", default="0,0",
-   help="Optional. Initial values for tau. [default=0,0]"),
+   help="Optional. One starting value per model variance component, or 0,0 for automatic initialization [default=0,0]."),
   make_option("--LOCO", type="logical", default=TRUE,
     help="Whether to apply the leave-one-chromosome-out (LOCO) approach when fitting the null model using the full GRM [default=TRUE]."),
   make_option("--isLowMemLOCO", type="logical", default=FALSE,
@@ -139,7 +139,7 @@ option_list <- list(
   make_option("--verbose", type="logical", default=FALSE,
    help="Optional. Emit detailed [TIMING:PP], [TIMING:VR], and [MEM] diagnostics. Off by default for production runs. [default, 'FALSE']"),
   make_option("--usePCG", type="logical", default=FALSE,
-   help="Optional. Whether to force PCG (Case 3) solver for null model fitting. Automatically set to TRUE when variance components are out of bounds. [default, 'FALSE']"),
+   help="Optional. Force PCG for null-model fitting. GRM fits use PCG automatically; other fits may retry with PCG when variance components are out of bounds. [default, 'FALSE']"),
   make_option("--isWriteReport", type="logical", default=FALSE,
    help="Optional. Whether to save a fitting report (solver used, convergence, offset flag) to a report/ subdirectory next to outputPrefix. [default, 'FALSE']"),
   make_option("--initialSubSampleProp",
@@ -198,6 +198,9 @@ convertoNumeric = function(x,stringOutput){
 }
 
 tauInit <- convertoNumeric(strsplit(opt$tauInit, ",")[[1]], "tauInit")
+primary_pcg <- isTRUE(opt$usePCG) || isTRUE(opt$useGRMtoFitNULL)
+primary_solver <- if (primary_pcg) "PCG" else "SMW"
+set_usePCG(primary_pcg)
 cateVarRatioMinMACVecExclude <- convertoNumeric(x=strsplit(opt$cateVarRatioMinMACVecExclude,",")[[1]], "cateVarRatioMinMACVecExclude")
 cateVarRatioMaxMACVecInclude <- convertoNumeric(x=strsplit(opt$cateVarRatioMaxMACVecInclude,",")[[1]], "cateVarRatioMaxMACVecInclude")
 
@@ -404,7 +407,7 @@ fitNULLGLMM_multiV(plinkFile=opt$plinkFile,
             memoryChunk = opt$memoryChunk,
             tauInit = tauInit,
             LOCO = opt$LOCO,
-            isLowMemLOCO = opt$isLowMemLOCO,
+            isLowMemLOCO = FALSE, # preliminary subsample fits only supply tau
             traceCVcutoff = opt$traceCVcutoff,
             nrun = opt$nrun,
             ratioCVcutoff = opt$ratioCVcutoff,
@@ -489,7 +492,7 @@ if(!opt$isCovariateOffset){
               memoryChunk = opt$memoryChunk,
               tauInit = tauInit,
               LOCO = opt$LOCO,
-              isLowMemLOCO = opt$isLowMemLOCO,
+              isLowMemLOCO = FALSE,
               traceCVcutoff = opt$traceCVcutoff,
               nrun = opt$nrun,
               ratioCVcutoff = opt$ratioCVcutoff,
@@ -529,7 +532,7 @@ if(!opt$isCovariateOffset){
           cat("PCG refit failed:", e$message, "\n")
           FALSE
         })
-        set_usePCG(FALSE)
+        set_usePCG(primary_pcg)
 
         pcg_resolved <- FALSE
         if(pcg_success){
@@ -585,7 +588,7 @@ if(!opt$isCovariateOffset){
               memoryChunk = opt$memoryChunk,
               tauInit = tauInit,
               LOCO = opt$LOCO,
-              isLowMemLOCO = opt$isLowMemLOCO,
+              isLowMemLOCO = FALSE,
               traceCVcutoff = opt$traceCVcutoff,
               nrun = opt$nrun,
               ratioCVcutoff = opt$ratioCVcutoff,
@@ -683,7 +686,7 @@ tauInit <- convertoNumeric(strsplit(opt$tauInit, ",")[[1]], "tauInit")
 
 
 # Tracking variables for the final report
-step1_used_pcg <- FALSE
+step1_used_pcg <- primary_pcg
 step1_used_offset <- opt$isCovariateOffset
 step1_tau_switched <- FALSE
 
@@ -759,6 +762,7 @@ fitNULLGLMM_multiV(plinkFile=opt$plinkFile,
 	)
 
 }, error = function(e) {
+  if (inherits(e, "castie_invalid_tau_init")) stop(e)
   message("Initial model failed with error: ", e$message)
     fit_success <<- FALSE  # Track failure
 })
@@ -770,7 +774,8 @@ if (isTRUE(opt$verbose)) gc(full = TRUE, reset = TRUE, verbose = FALSE)
 
 
 .fitStage <- function(suffix, isCovOff, usePCG, tauInitVal = tauInit) {
-  if (usePCG) set_usePCG(TRUE)
+  set_usePCG(primary_pcg || usePCG)
+  on.exit(set_usePCG(primary_pcg), add = TRUE)
   set.seed(1)
   ## Reset R's peak counter so this stage's [MEM] readings are scoped to itself.
   if (isTRUE(opt$verbose)) gc(full = TRUE, reset = TRUE, verbose = FALSE)
@@ -825,12 +830,15 @@ if (isTRUE(opt$verbose)) gc(full = TRUE, reset = TRUE, verbose = FALSE)
     ),
     error = function(e) { cat("Fit failed:", e$message, "\n"); NULL }
   )
-  if (usePCG) set_usePCG(FALSE)
   !is.null(result)
 }
 
+# Low-memory LOCO writes one whole-genome model plus chromosome-specific files,
+# not prefix.rda. Stage selection, promotion and reporting must agree on this.
+.modelExt <- if (opt$LOCO && opt$isLowMemLOCO) "_noLOCO.rda" else ".rda"
+.modelExts <- c(.modelExt, if (.modelExt == "_noLOCO.rda") paste0("_chr", 1:22, ".rda"))
 .thetaOK <- function(suffix) {
-  rda <- paste0(opt$outputPrefix, suffix, ".rda")
+  rda <- paste0(opt$outputPrefix, suffix, .modelExt)
   if (!file.exists(rda) || file.size(rda) == 0) return(FALSE)
   e <- new.env()
   ok <- tryCatch({ load(rda, envir = e); TRUE }, error = function(e) FALSE)
@@ -841,9 +849,11 @@ if (isTRUE(opt$verbose)) gc(full = TRUE, reset = TRUE, verbose = FALSE)
 }
 
 .promote <- function(suffix) {
-  from_rda <- paste0(opt$outputPrefix, suffix, ".rda")
-  to_rda   <- paste0(opt$outputPrefix, ".rda")
-  if (file.exists(from_rda)) file.rename(from_rda, to_rda)
+  for (ext in .modelExts) {
+    from_rda <- paste0(opt$outputPrefix, suffix, ext)
+    if (file.exists(from_rda) && !file.rename(from_rda, paste0(opt$outputPrefix, ext)))
+      stop("Could not promote Step 1 model: ", from_rda)
+  }
   from_vr <- paste0(opt$outputPrefix, suffix, ".varianceRatio.txt")
   to_vr   <- paste0(opt$outputPrefix, ".varianceRatio.txt")
   if (file.exists(from_vr)) {
@@ -856,7 +866,7 @@ if (isTRUE(opt$verbose)) gc(full = TRUE, reset = TRUE, verbose = FALSE)
 }
 
 .cleanup <- function(suffix) {
-  for (f in c(paste0(opt$outputPrefix, suffix, ".rda"),
+  for (f in c(paste0(opt$outputPrefix, suffix, .modelExts),
               paste0(opt$outputPrefix, suffix, ".varianceRatio.txt"),
               paste0(opt$outputPrefix_varRatio, suffix, ".varianceRatio.txt")))
     if (file.exists(f)) file.remove(f)
@@ -879,7 +889,7 @@ if (isTRUE(opt$verbose)) gc(full = TRUE, reset = TRUE, verbose = FALSE)
 
   if (start_stage <= 2) {
     # Stage 2: SMW + offset=TRUE
-    cat("Trying Stage 2: SMW + isCovariateOffset=TRUE\n")
+    cat("Trying Stage 2:", primary_solver, "+ isCovariateOffset=TRUE\n")
     .fitStage(".stage2", isCovOff=TRUE, usePCG=FALSE)
     if (.thetaOK(".stage2")) {
       .promote(".stage2")
@@ -893,7 +903,7 @@ if (isTRUE(opt$verbose)) gc(full = TRUE, reset = TRUE, verbose = FALSE)
 
   # Stages 2b/2c: retry with tauInit=c(1,0.1,0) if current tauInit differs
   if (!solved && !.tau_is_default(tauInit)) {
-    cat("Stage 2 theta OOB. Trying tauInit=1,0.1,0: SMW + isCovariateOffset=FALSE\n")
+    cat("Stage 2 theta OOB. Trying tauInit=1,0.1,0:", primary_solver, "+ isCovariateOffset=FALSE\n")
     .fitStage(".stage2b", isCovOff=FALSE, usePCG=FALSE, tauInitVal=.tau_default)
     if (.thetaOK(".stage2b")) {
       .promote(".stage2b")
@@ -902,7 +912,7 @@ if (isTRUE(opt$verbose)) gc(full = TRUE, reset = TRUE, verbose = FALSE)
       solved <- TRUE
     } else {
       .cleanup(".stage2b")
-      cat("Stage 2b theta OOB. Trying tauInit=1,0.1,0: SMW + isCovariateOffset=TRUE\n")
+      cat("Stage 2b theta OOB. Trying tauInit=1,0.1,0:", primary_solver, "+ isCovariateOffset=TRUE\n")
       .fitStage(".stage2c", isCovOff=TRUE, usePCG=FALSE, tauInitVal=.tau_default)
       if (.thetaOK(".stage2c")) {
         .promote(".stage2c")
@@ -977,7 +987,7 @@ write_step1_report <- function(outputPrefix, outputPrefix_varRatio,
   report_file <- file.path(report_dir,
                            paste0(basename(outputPrefix), ".step1_report.txt"))
 
-  model_file <- paste0(outputPrefix, ".rda")
+  model_file <- paste0(outputPrefix, .modelExt)
 
   # Find variance ratio file
   var_ratio_file <- ""
@@ -1098,7 +1108,7 @@ if (opt$isWriteReport || step1_all_failed) {
 }
 
 if (step1_all_failed) {
-  for (f in c(paste0(opt$outputPrefix, ".rda"),
+  for (f in c(paste0(opt$outputPrefix, .modelExts),
               paste0(opt$outputPrefix, ".varianceRatio.txt"),
               paste0(opt$outputPrefix_varRatio, ".varianceRatio.txt")))
     if (file.exists(f)) file.remove(f)

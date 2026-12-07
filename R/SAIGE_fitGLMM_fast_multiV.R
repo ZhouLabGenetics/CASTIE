@@ -118,16 +118,13 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
                                smwCacheMemLimitMB = NULL,
                                verbose = FALSE) {
   ## set up output files
-  modelOut <- paste0(outputPrefix, ".rda")
+  modelOut <- paste0(outputPrefix, if (LOCO && isLowMemLOCO) "_noLOCO.rda" else ".rda")
 
   if (skipModelFitting) {
     if (!file.exists(modelOut)) {
       stop("skipModelFitting=TRUE but ", modelOut, " does not exist\n")
     }
   } else {
-    if (LOCO & isLowMemLOCO) {
-      modelOut <- paste(c(outputPrefix, "_noLOCO.rda"), collapse = "")
-    }
     file.create(modelOut, showWarnings = TRUE)
   }
   if (plinkFile != "") {
@@ -564,7 +561,11 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
 
     cat("formula is ", formula, "\n")
     formula.null <- as.formula(formula)
-    mmat <- model.matrix(formula.null, data, na.action = NULL)
+    # Keep rows aligned with the phenotype, donor, offsets and weights until
+    # the common complete.cases() mask below. model.matrix alone drops NAs.
+    mf <- model.frame(formula.null, data = data, na.action = na.pass)
+    mmat <- model.matrix(formula.null, mf)
+    rm(mf)
     mmat <- data.frame(mmat)
     mmat <- cbind(mmat, data[, which(colnames(data) == phenoCol), drop = F])
     colnames(mmat)[ncol(mmat)] <- phenoCol
@@ -687,13 +688,14 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
     if (useGRMtoFitNULL) {
       indicatorGenoSamplesWithPheno <- (sampleListwithGeno$IndexGeno %in% dataMerge_sort$IndexGeno)
 
-      if (length(unique(dataMerge_sort$IIDgeno)) < length(unique(sampleListwithGeno$IIDgeno))) {
+      matched_donors <- sum(indicatorGenoSamplesWithPheno)
+      if (matched_donors < nrow(sampleListwithGeno)) {
         cat(
-          length(unique(sampleListwithGeno$IIDgeno)) - length(unique(dataMerge_sort$IIDgeno)),
+          nrow(sampleListwithGeno) - matched_donors,
           " samples in geno file do not have phenotypes\n"
         )
       }
-      cat(length(unique(dataMerge_sort$IIDgeno)), " samples will be used for analysis\n")
+      cat(matched_donors, " samples will be used for analysis\n")
     } else {
       indicatorGenoSamplesWithPheno <- rep(TRUE, nrow(dataMerge_sort))
     }
@@ -1158,6 +1160,7 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
 
     tau <- rep(0, k)
     fixtau <- rep(0, k)
+    tauInit <- .step1_tau_init(tauInit, k)
     # tauInit = tau
 
     set_isSparseGRM(useSparseGRMtoFitNULL)
@@ -1265,7 +1268,7 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
         print(head(data.new.X))
         print(head(modglmm$coefficients[-1]))
         modglmm$offset <- data.new.X %*% (as.vector(modglmm$coefficients[-1]))
-        if (LOCO) {
+        if (isTRUE(modglmm$LOCO) && !isLowMemLOCO) {
           for (j in 1:22) {
             if (modglmm$LOCOResult[[j]]$isLOCO) {
               modglmm$LOCOResult[[j]]$offset <- data.new.X %*% (as.vector(modglmm$LOCOResult[[j]]$coefficients[-1]))
@@ -1415,6 +1418,10 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
     }
 
 
+    modglmm$useGRMtoFitNULL <- useGRMtoFitNULL
+    if (useGRMtoFitNULL && !is.null(modglmm$eMat) && anyDuplicated(modglmm$sampleID)) {
+      modglmm$gxeDonorGRM <- .gxe_fitted_kernel(unique(modglmm$sampleID), useSparseGRMtoFitNULL)
+    }
     if (LOCO & isLowMemLOCO) {
       modglmm$LOCOResult <- NULL
       modglmm$LOCO <- FALSE
@@ -1433,9 +1440,15 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
       modglmm$fitted.values <- NULL
       modglmm$residuals <- NULL
       modglmm$obj.noK <- NULL
-      offset0 <- modglmm$offset
-      modglmm$offset <- NULL
+      # Use the original GLM offset for the refit, not the fitted covariate
+      # contribution stored for Step 2. Keep the latter for covariate-offset fits.
+      offset0 <- fit0$offset
+      if (!isCovariateOffset) modglmm$offset <- NULL
       y <- fit0$y
+      if (is.null(offset0)) offset0 <- numeric(length(y))
+      X <- model.matrix(fit0)
+      var_weights <- modglmm$varWeights
+      y_rescaled <- y * var_weights
       gc()
       # save(modglmm, file = modelOut)
       set_Diagof_StdGeno_LOCO()
@@ -1447,12 +1460,13 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
           cat("leave chromosome ", j, " out\n")
           setStartEndIndex(startIndex, endIndex, j - 1)
 
-          re.coef_LOCO <- Get_Coef_multiV(y, X = model.matrix(fit0), tau, family = fit0$family, alpha = alpha0, eta = eta0, offset = offset0, verbose = TRUE, maxiterPCG = maxiterPCG, tolPCG = tolPCG, maxiter = maxiter, LOCO = TRUE, var_weights = var_weights)
+          re.coef_LOCO <- Get_Coef_multiV(y, X, tau, family = fit0$family, alpha0 = alpha0, eta0 = eta0, offset = offset0, verbose = TRUE, maxiterPCG = maxiterPCG, tolPCG = tolPCG, maxiter = maxiter, LOCO = TRUE, var_weights = var_weights)
           cov <- re.coef_LOCO$cov
           alpha <- re.coef_LOCO$alpha
           eta <- re.coef_LOCO$eta
           Y <- re.coef_LOCO$Y
           mu <- re.coef_LOCO$mu
+          res <- y - mu
           if (family$family == "binomial") {
             mu2 <- mu * (1 - mu)
           } else if (family$family == "poisson") {
@@ -1463,8 +1477,6 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
             # mu2 = fit0$family$variance(mu)
             mu2 <- rep((1 / (tau[1])), length(res))
           }
-          res <- y - mu
-
           if (!is.null(out.transform) & is.null(fit0$offset)) {
             coef.alpha <- Covariate_Transform_Back(alpha, out.transform$Param.transform)
           } else {
@@ -1525,8 +1537,10 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
     print(t_end - t_begin)
 
 
-    # if(bedFile != "" & !useGRMtoFitNULL){
-    if (bedFile != "") {
+    # A full-GRM fit already loaded donor genotypes AND reserved
+    # calibration markers. Reopening would redraw the marker partition, so
+    # calibration would no longer use the covariance fitted above.
+    if (bedFile != "" && (!useGRMtoFitNULL || useSparseGRMtoFitNULL)) {
       subSampleInGeno <- dataMerge_sort$IndexGeno
       if (is.null(dataMerge_sort$IndexGeno)) {
         subSampleInGeno <- dataMerge_sort$IndexPheno
@@ -1622,6 +1636,8 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
     )
   } else {
     use_sandwich <- NULL
+    # Low-memory LOCO leaves only the last chromosome in memory.
+    if (LOCO && isLowMemLOCO) load(modelOut)
     cat("Skip estimating variance ratios\n")
   }
   closeGenoFile_plink()
@@ -1629,7 +1645,6 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
   if (isShrinkModelOutput) {
     load(modelOut)
     modglmm$use_sandwich <- use_sandwich
-    modglmm$useGRMtoFitNULL <- useGRMtoFitNULL # step 2 uses this to decide whether closed-form GxE conditioning applies
     modglmm$Y <- NULL
     modglmm$linear.predictors <- NULL
     modglmm$coefficients <- NULL
@@ -1647,7 +1662,6 @@ fitNULLGLMM_multiV <- function(plinkFile = "",
     }
   } else {
     modglmm$use_sandwich <- use_sandwich
-    modglmm$useGRMtoFitNULL <- useGRMtoFitNULL
   }
   save(modglmm, file = modelOut)
 
@@ -2115,6 +2129,7 @@ extractVarianceRatio_multiV <- function(obj.glmm.null,
                   )
                   var2sparseGE_vec[ne] <- as.numeric(crossprod(GEt_ne, Sigma_iGE_sparse))
                 }
+                set_isSparseGRM(useSparseGRMtoFitNULL)
               } else if (any(duplicated(obj.glmm.null$sampleID))) {
                 tauVal <- if (useGRMtoFitNULL) tauVecNew[3] else tauVecNew[2]
                 var2sparseGE_vec <- numeric(nE)
@@ -2415,6 +2430,9 @@ glmmkin.ai_PCG_Rcpp_multiV <- function(bedFile, bimFile, famFile, Xorig, isCovar
   if (is.null(subPheno$IndexGeno)) {
     subSampleInGeno <- subPheno$IndexPheno
   }
+  # The GRM is donor-by-donor. Keep the same donor order as the
+  # cell-to-donor index below; repeated cells must not duplicate PLINK rows.
+  subSampleInGeno <- subSampleInGeno[!duplicated(subPheno$IID)]
   if (verbose) {
     print("Start reading genotype plink file here")
   }
@@ -2755,7 +2773,7 @@ glmmkin.ai_PCG_Rcpp_multiV <- function(bedFile, bimFile, famFile, Xorig, isCovar
         cat("leave chromosome ", j, " out\n")
         setStartEndIndex(startIndex, endIndex, j - 1)
         t_begin_Get_Coef_LOCO <- proc.time()
-        re.coef_LOCO <- Get_Coef_multiV(y, X, tau, family, alpha, eta, offset, verbose = verbose, maxiterPCG = maxiterPCG, tolPCG = tolPCG, maxiter = maxiter, LOCO = TRUE, var_weights = varWeights)
+        re.coef_LOCO <- Get_Coef_multiV(y, X, tau, family, re.coef$alpha, re.coef$eta, offset, verbose = verbose, maxiterPCG = maxiterPCG, tolPCG = tolPCG, maxiter = maxiter, LOCO = TRUE, var_weights = var_weights)
         t_end_Get_Coef_LOCO <- proc.time()
         cat("t_end_Get_Coef_LOCO - t_begin_Get_Coef_LOCO\n")
         print(t_end_Get_Coef_LOCO - t_begin_Get_Coef_LOCO)
@@ -2840,6 +2858,9 @@ glmmkin.ai_PCG_Rcpp_multiV_eMat <- function(bedFile, bimFile, famFile, Xorig, is
   if (is.null(subPheno$IndexGeno)) {
     subSampleInGeno <- subPheno$IndexPheno
   }
+  # Kinship acts on donors; I' has already collapsed the cell vector before
+  # the genotype multiplication. Do not load a genomic row for every cell.
+  subSampleInGeno <- subSampleInGeno[!duplicated(subPheno$IID)]
   if (verbose) {
     print("Start reading genotype plink file here")
   }

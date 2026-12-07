@@ -100,15 +100,16 @@ BEGIN_RCPP
 END_RCPP
 }
 // setGxEModelCondInCPP
-void setGxEModelCondInCPP(arma::mat& t_X_cell_gxe, arma::mat& t_W_gxe, bool t_enable, bool t_donor_engine);
-RcppExport SEXP _CASTIE_setGxEModelCondInCPP(SEXP t_X_cell_gxeSEXP, SEXP t_W_gxeSEXP, SEXP t_enableSEXP, SEXP t_donor_engineSEXP) {
+void setGxEModelCondInCPP(arma::mat& t_X_cell_gxe, arma::mat& t_W_gxe, bool t_enable, bool t_donor_engine, Rcpp::List t_grm_solvers);
+RcppExport SEXP _CASTIE_setGxEModelCondInCPP(SEXP t_X_cell_gxeSEXP, SEXP t_W_gxeSEXP, SEXP t_enableSEXP, SEXP t_donor_engineSEXP, SEXP t_grm_solversSEXP) {
 BEGIN_RCPP
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< arma::mat& >::type t_X_cell_gxe(t_X_cell_gxeSEXP);
     Rcpp::traits::input_parameter< arma::mat& >::type t_W_gxe(t_W_gxeSEXP);
     Rcpp::traits::input_parameter< bool >::type t_enable(t_enableSEXP);
     Rcpp::traits::input_parameter< bool >::type t_donor_engine(t_donor_engineSEXP);
-    setGxEModelCondInCPP(t_X_cell_gxe, t_W_gxe, t_enable, t_donor_engine);
+    Rcpp::traits::input_parameter< Rcpp::List >::type t_grm_solvers(t_grm_solversSEXP);
+    setGxEModelCondInCPP(t_X_cell_gxe, t_W_gxe, t_enable, t_donor_engine, t_grm_solvers);
     return R_NilValue;
 END_RCPP
 }
@@ -2644,7 +2645,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_CASTIE_openOutfile_single_LDmat", (DL_FUNC) &_CASTIE_openOutfile_single_LDmat, 1},
     {"_CASTIE_closeOutfile_single_LDmat", (DL_FUNC) &_CASTIE_closeOutfile_single_LDmat, 0},
     {"_CASTIE_setAssocTest_GlobalVarsInCPP", (DL_FUNC) &_CASTIE_setAssocTest_GlobalVarsInCPP, 9},
-    {"_CASTIE_setGxEModelCondInCPP", (DL_FUNC) &_CASTIE_setGxEModelCondInCPP, 4},
+    {"_CASTIE_setGxEModelCondInCPP", (DL_FUNC) &_CASTIE_setGxEModelCondInCPP, 5},
     {"_CASTIE_setAssocTest_GlobalVarsInCPP_GbyE", (DL_FUNC) &_CASTIE_setAssocTest_GlobalVarsInCPP_GbyE, 13},
     {"_CASTIE_setMarker_GlobalVarsInCPP", (DL_FUNC) &_CASTIE_setMarker_GlobalVarsInCPP, 2},
     {"_CASTIE_set_usePCG", (DL_FUNC) &_CASTIE_set_usePCG, 1},

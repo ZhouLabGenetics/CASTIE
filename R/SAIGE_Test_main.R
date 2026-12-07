@@ -58,8 +58,8 @@
 #' @param X_PARregion character. ranges of (pseudoautosomal) PAR region on chromosome X, which are seperated by comma and in the format start:end. By default: '60001-2699520,154931044-155260560' in the UCSC build hg19. For males, there are two X alleles in the PAR region, so PAR regions are treated the same as autosomes. In the NON-PAR regions (outside the specified PAR regions on chromosome X), for males, there is only one X allele. If is_rewrite_XnonPAR_forMales=TRUE, genotypes/dosages of all variants in the NON-PAR regions on chromosome X will be multiplied by 2 (Not activated).
 #' @param is_rewrite_XnonPAR_forMales logical. Whether to rewrite gentoypes or dosages of variants in the NON-PAR regions on chromosome X for males (multiply by 2). By default, FALSE. Note, only use is_rewrite_XnonPAR_forMales=TRUE when the specified VCF or Bgen file only has variants on chromosome X. When is_rewrite_XnonPAR_forMales=TRUE, the program does not check the chromosome value by assuming all variants are on chromosome X (Not activated)
 #' @param sampleFile_male character. Path to the file containing one column for IDs of MALE samples in the bgen or vcf file with NO header. Order does not matter
-#' @param gxe_conditioning character. How the GxE score is conditioned on the marginal G score: "model" (default) computes Var(T_G), Cov(T_GE, T_G) and Var(T_GE) exactly from the null-model covariance (closed form, requires a null model fit without a GRM); "varratio" uses the previous variance-ratio approximation. "model" falls back to "varratio" with a warning when it is not applicable.
-#' @param gxe_modelcond_engine character. Implementation used for exact model-based GxE conditioning: "donor" (default) uses donor-level sufficient statistics; "cell" retains the original cell-level calculation for validation.
+#' @param gxe_conditioning character. Only "model" is supported: condition GxE on G using the fitted covariance. The existing per-context choice of model or donor-sandwich score variance is retained. There is no variance-ratio fallback for GxE.
+#' @param gxe_modelcond_engine character. For independent donors, "donor" (default) uses cached sufficient statistics and "cell" is the reference. GRM fits use the coupled-donor cell engine automatically.
 #' @return SAIGEOutputFile
 #' @export
 SPAGMMATtest <- function(bgenFile = "",
@@ -413,8 +413,12 @@ SPAGMMATtest <- function(bgenFile = "",
     # eMat = cbind(eMat, t(I_mat)%*%(obj.model.List[[oml]]$eMat))
     eMat <- cbind(eMat, (obj.model.List[[oml]]$eMat))
     isgxe_vec <- c(isgxe_vec, obj.model.List[[oml]]$isgxe)
-    if (!is.null(obj.model.List[[1]]$use_sandwich)) {
-      isUseSandwichVarianceMat_gxe <- rbind(isUseSandwichVarianceMat_gxe, as.integer(obj.model.List[[oml]]$use_sandwich))
+    if (!is.null(obj.model.List[[oml]]$use_sandwich)) {
+      sw <- as.integer(obj.model.List[[oml]]$use_sandwich)
+      if (isTRUE(obj.model.List[[oml]]$isgxe) &&
+          (length(sw) != ncol(obj.model.List[[oml]]$eMat) || any(!sw %in% 0:1)))
+        stop("Invalid Step 1 sandwich flags for the fitted GxC contexts.")
+      isUseSandwichVarianceMat_gxe <- rbind(isUseSandwichVarianceMat_gxe, sw)
     } else {
       use_sandwichvec <- rep(0, ncol(obj.model.List[[1]]$eMat))
       isUseSandwichVarianceMat_gxe <- rbind(isUseSandwichVarianceMat_gxe, use_sandwichvec)
@@ -934,8 +938,8 @@ SPAGMMATtest <- function(bgenFile = "",
 
   ## Conditioning of the GxE score on the marginal G score
   if (isgxe_vec[1]) {
-    if (!(gxe_conditioning %in% c("model", "varratio"))) {
-      stop("ERROR! gxe_conditioning must be 'model' or 'varratio'\n")
+    if (!identical(gxe_conditioning, "model")) {
+      stop("GxC requires exact fitted-model conditioning; gxe_conditioning='varratio' is not supported.")
     }
     if (!(gxe_modelcond_engine %in% c("donor", "cell"))) {
       stop("ERROR! gxe_modelcond_engine must be 'donor' or 'cell'\n")
@@ -944,47 +948,33 @@ SPAGMMATtest <- function(bgenFile = "",
       cat("NOTE: permutation mode uses the validation cell engine for exact GxE conditioning\n")
       gxe_modelcond_engine <- "cell"
     }
-    gxe_modelcond <- FALSE
-    if (gxe_conditioning == "model") {
-      why_not <- NULL
-      if (sum(duplicated(obj.model.List[[1]]$sampleID)) == 0) {
-        why_not <- "no repeated measures per donor"
-      }
-      for (oml in seq_along(obj.model.List)) {
-        om <- obj.model.List[[oml]]
-        if (isTRUE(om$useGRMtoFitNULL)) {
-          why_not <- "the null model was fit with a GRM (useGRMtoFitNULL=TRUE)"
-        } else if (length(om$theta) > 3) {
-          why_not <- "the null model has more than three variance components"
-        } else if (!(om$traitType %in% c("count", "binary", "quantitative"))) {
-          why_not <- paste0("traitType '", om$traitType, "' is not supported")
-        } else if (is.null(om$useGRMtoFitNULL)) {
-          cat("NOTE: the model file does not record useGRMtoFitNULL (created by an older step 1); assuming the null model was fit without a GRM\n")
-        }
-      }
-      if (is.null(why_not) && (is.null(X_cell_gxe) || is.null(W_gxe) || anyNA(W_gxe) || nrow(X_cell_gxe) != nrow(XXVX_inv_gxe))) {
-        why_not <- "cell-level design/weights are unavailable"
-      }
-      if (is.null(why_not)) {
-        gxe_modelcond <- TRUE
-      } else {
-        cat("WARNING: model-based GxE conditioning is not available (", why_not, "); using variance-ratio conditioning\n")
+    solvers <- vector("list", length(obj.model.List))
+    if (is.null(X_cell_gxe) || is.null(W_gxe) || any(!is.finite(X_cell_gxe)) ||
+        any(!is.finite(W_gxe) | W_gxe <= 0) || nrow(X_cell_gxe) != nrow(XXVX_inv_gxe))
+      stop("Invalid cell-level design or working weights for exact GxC.")
+    for (oml in seq_along(obj.model.List)) {
+      om <- obj.model.List[[oml]]
+      if (is.null(om$useGRMtoFitNULL))
+        stop("Cannot determine whether this older Step 1 model used a GRM; exact GxC requires recorded fit provenance.")
+      if (!anyDuplicated(om$sampleID) || !identical(om$sampleID, obj.model.List[[1]]$sampleID))
+        stop("Exact GxC requires repeated measurements and the same cell/donor order for all traits.")
+      if (!(om$traitType %in% c("count", "binary", "quantitative")) ||
+          !length(om$theta) %in% 2:3 || any(!is.finite(om$theta)) ||
+          om$theta[1L] <= 0 || any(om$theta[-1L] < 0))
+        stop("Unsupported fitted covariance for exact GxC; no variance-ratio fallback.")
+      if (isTRUE(om$useGRMtoFitNULL)) {
+        if (LOCO) stop("Exact GRM GxC needs the chromosome-specific fitted kernel for LOCO; only non-LOCO fits are supported.")
+        K <- .gxe_kernel_for_model(om, sparseGRMFile, sparseGRMSampleIDFile, relatednessCutoff)
+        d <- match(om$sampleID, unique(om$sampleID))
+        solvers[[oml]] <- .gxe_grm_solver(K, d, om$eMat, W_gxe[, oml], om$theta)
+        gxe_modelcond_engine <- "cell"
       }
     }
-    cat("GxE conditioning on G:", ifelse(gxe_modelcond, "model-based (closed-form null-model covariance)", "variance-ratio approximation (legacy)"), "\n")
-    if (gxe_modelcond) {
-      cat("GxE model-conditioning engine:", gxe_modelcond_engine, "\n")
-      setGxEModelCondInCPP(
-        as.matrix(X_cell_gxe),
-        as.matrix(W_gxe),
-        TRUE,
-        gxe_modelcond_engine == "donor"
-      )
-    } else {
-      setGxEModelCondInCPP(matrix(0), matrix(0), FALSE, FALSE)
-    }
+    cat("GxE conditioning on G: exact fitted-model covariance; engine:", gxe_modelcond_engine,
+        if (any(!vapply(solvers, is.null, logical(1)))) "(coupled donor GRM)" else "(independent donors)", "\n")
+    setGxEModelCondInCPP(as.matrix(X_cell_gxe), as.matrix(W_gxe), TRUE,
+                        gxe_modelcond_engine == "donor", solvers)
   }
-
   # process condition
   if (isCondition) {
     # n = length(obj.model$y) #sample size

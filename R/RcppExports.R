@@ -25,8 +25,8 @@ setAssocTest_GlobalVarsInCPP <- function(t_impute_method, t_missing_cutoff, t_mi
     invisible(.Call('_CASTIE_setAssocTest_GlobalVarsInCPP', PACKAGE = 'CASTIE', t_impute_method, t_missing_cutoff, t_min_maf_marker, t_min_mac_marker, t_min_info_marker, t_dosage_zerod_cutoff, t_dosage_zerod_MAC_cutoff, t_outputFilePrefix, t_MACCutoffforER))
 }
 
-setGxEModelCondInCPP <- function(t_X_cell_gxe, t_W_gxe, t_enable, t_donor_engine) {
-    invisible(.Call('_CASTIE_setGxEModelCondInCPP', PACKAGE = 'CASTIE', t_X_cell_gxe, t_W_gxe, t_enable, t_donor_engine))
+setGxEModelCondInCPP <- function(t_X_cell_gxe, t_W_gxe, t_enable, t_donor_engine, t_grm_solvers) {
+    invisible(.Call('_CASTIE_setGxEModelCondInCPP', PACKAGE = 'CASTIE', t_X_cell_gxe, t_W_gxe, t_enable, t_donor_engine, t_grm_solvers))
 }
 
 setAssocTest_GlobalVarsInCPP_GbyE <- function(t_emat, t_isgxe, t_isUseSandwichVarianceMat, t_pval_cutoff_for_gxe, t_XV_gxe, t_XXVX_inv_gxe, t_y_gxe, t_res_gxe, t_mu2_gxe, t_mu_gxe, t_varWeights_gxe, t_is_permute_e, t_is_permute_ginge) {

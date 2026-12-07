@@ -76,9 +76,20 @@ step2_tests_qtl.R \
   ...
 ```
 
-Permutation modes currently select the cell engine automatically. Models fit
-with a GRM continue to fall back to legacy variance-ratio conditioning because
-the donor-block closed form is not applicable.
+Permutation modes select the cell engine automatically. Non-LOCO GRM fits
+also use the cell engine, with cross-donor terms from the fitted GRM. It
+factors a donor-by-random-effect system once and applies the Woodbury identity
+without forming a cell-by-cell inverse or inverting the GRM. The same per-context
+sandwich decision applies, with the exact conditional information as bread.
+There is no G×context variance-ratio mode or fallback.
+
+For eligible GRM fits, the cell engine passes the genotype and all its
+interaction columns to the same factorization in one solve per SNP. The
+resulting conditional scores and standard errors are the same up to floating-
+point rounding. Set `CASTIE_GXC_GRM_BATCH=0` to use the scalar GRM reference.
+Permutation modes and scans with more than 16 million cell-by-test entries
+(`N_cells * (1 + N_contexts)`) keep the scalar route. This limit bounds one
+working matrix, not total memory. No-GRM fits retain their existing engines.
 
 ## Validation
 

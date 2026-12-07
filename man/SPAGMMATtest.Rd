@@ -168,9 +168,9 @@ SPAGMMATtest(
 
 \item{is_output_markerList_in_groupTest}{logical. Whether to output the marker lists included in the set-based tests for each mask. By default, FALSE}
 
-\item{gxe_conditioning}{character. How the GxE score is conditioned on the marginal G score: "model" (default) computes Var(T_G), Cov(T_GE, T_G), and Var(T_GE) exactly from the null-model covariance; "varratio" uses the previous variance-ratio approximation. "model" requires a null model fit without a GRM and otherwise falls back to "varratio" with a warning.}
+\item{gxe_conditioning}{character. Only "model" is supported. Condition GxE on G using exact fitted-model covariance, retaining Step 1 per-context sandwich flags. No GxE variance-ratio fallback.}
 
-\item{gxe_modelcond_engine}{character. Engine for exact model-based GxE conditioning: "donor" (default) uses cached donor-level sufficient statistics; "cell" retains the exact cell-level reference implementation for validation.}
+\item{gxe_modelcond_engine}{character. For independent donors, "donor" uses cached donor statistics and "cell" is the reference. GRM fits automatically use the cell engine with a coupled-donor solve.}
 
 \item{minMAC}{numeric. Minimum minor allele count of markers to test. By default, 0.5. The higher threshold between minMAC and minMAF will be used}
 

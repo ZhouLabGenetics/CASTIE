@@ -7,7 +7,8 @@
 ##              Sigma_d = tau0 W_d^-1 + tau1 11' + tau2 E_d E_d' (each donor block inverted directly)
 ##   varratio : the legacy approximation  VR_g * <g~,g~>_W,  sqrt(VR_eg VR_g) * <ge~,g~>_W,
 ##              VR_eg * <ge~,ge~>_W  (variance ratios from step 1)
-## and compares them with step-2 output run with --gxe_conditioning=model / =varratio.
+## and compares them with archived step-2 output from versions supporting both modes.
+## For current builds use validate_exact_grm_gxc.R; variance-ratio GxE is no longer supported.
 ## Intended for small data (dense per-donor inverses), e.g. the tutorial.
 ##
 ## Usage: Rscript validate_gxe_conditioning.R <model.rda> <plink prefix> <varianceRatio.txt> \
